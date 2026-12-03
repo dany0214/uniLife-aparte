@@ -3,6 +3,9 @@
     "name": "UniLife",
     "slug": "UniLife",
     "scheme": "unilife",
+    "experiments": {
+      "baseUrl": "/uniLife-aparte"
+    },
     "extra": {
       "apiUrl": "http://192.168.1.100/unilife-api"
     },
