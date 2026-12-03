@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
+import { UniLifeTheme } from "@/constants/theme";
 import { supabase } from "./supabase";
 
 export type Clase = {
@@ -24,7 +25,16 @@ export const DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sáb
 export const DIAS_CORTOS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
 
 /** Paleta de la app para distinguir materias. */
-const COLORES = ["#324F40", "#1B4079", "#3b7dd8", "#8B5E3C", "#7B4B94", "#C2703D", "#2E8B8B", "#B03A48"];
+const COLORES = [
+  UniLifeTheme.brand.primary,
+  UniLifeTheme.brand.secondary,
+  UniLifeTheme.brand.blue,
+  UniLifeTheme.brand.pink,
+  UniLifeTheme.brand.amber,
+  UniLifeTheme.brand.accent,
+  UniLifeTheme.brand.primaryDark,
+  UniLifeTheme.brand.gradient[1],
+];
 
 export const notificacionesDisponibles = Platform.OS !== "web";
 

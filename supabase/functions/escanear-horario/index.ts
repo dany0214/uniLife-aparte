@@ -6,7 +6,13 @@
 // Opcional: GEMINI_MODEL_IMAGEN para cambiar el modelo principal.
 
 // Si un modelo está saturado (429/5xx) se intenta con el siguiente.
-const MODELOS = [Deno.env.get("GEMINI_MODEL_IMAGEN") ?? "gemini-3.5-flash", "gemini-flash-latest", "gemini-2.5-flash"];
+const scanRuntime = (globalThis as typeof globalThis & {
+  Deno: {
+    env: { get(name: string): string | undefined };
+    serve(handler: (request: Request) => Response | Promise<Response>): void;
+  };
+}).Deno;
+const MODELOS = [scanRuntime.env.get("GEMINI_MODEL_IMAGEN") ?? "gemini-3.5-flash", "gemini-flash-latest", "gemini-2.5-flash"];
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -67,7 +73,7 @@ Reglas:
 - Ignora recesos, horas libres y celdas vacías.
 - Si la imagen no es un horario, regresa es_horario = false, clases vacío y explica en aviso.`;
 
-Deno.serve(async (req) => {
+scanRuntime.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -89,7 +95,7 @@ Deno.serve(async (req) => {
     }
     const type = MEDIA_TYPES.includes(mediaType) ? mediaType : "image/jpeg";
 
-    const apiKey = Deno.env.get("GEMINI_API_KEY");
+    const apiKey = scanRuntime.env.get("GEMINI_API_KEY");
     if (!apiKey) {
       console.error("Falta el secreto GEMINI_API_KEY");
       return json({ error: "El servicio de IA no está configurado." }, 500);
