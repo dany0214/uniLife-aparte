@@ -58,6 +58,8 @@ export default function ForosScreen() {
   const [mensajeBusy, setMensajeBusy] = useState<string | null>(null);
 
 const [foros, setForos] = useState<any[]>([]);
+const [likedForumIds, setLikedForumIds] = useState<Set<string>>(new Set());
+const [likingForumIds, setLikingForumIds] = useState<Set<string>>(new Set());
 
   const [titulo, setTitulo] = useState("");
   const [descripcion, setDescripcion] = useState("");
@@ -88,6 +90,17 @@ const [nuevaRespuesta, setNuevaRespuesta] = useState("");
 
   setForos(data ?? []);
   setFetching(false);
+
+  if (user && data?.length) {
+    const { data: likes } = await supabase
+      .from("likes_foros")
+      .select("foro_id")
+      .eq("user_id", user.id)
+      .in("foro_id", data.map((foro: any) => foro.id));
+    setLikedForumIds(new Set((likes ?? []).map((like: any) => String(like.foro_id))));
+  } else {
+    setLikedForumIds(new Set());
+  }
 
   const authorIds = Array.from(
     new Set((data ?? []).map((f: any) => f.user_id).filter((id: any) => !!id))
@@ -293,6 +306,10 @@ const agregarRespuesta = async () => {
 const darLike = async (foro: any) => {
 
   if (!user) return;
+  const foroId = String(foro.id);
+  if (likedForumIds.has(foroId) || likingForumIds.has(foroId)) return;
+
+  setLikingForumIds((prev) => new Set(prev).add(foroId));
 
   const { error } = await supabase
     .from("likes_foros")
@@ -304,13 +321,25 @@ const darLike = async (foro: any) => {
   if (error) {
 
     if (error.code === "23505") {
-      alert("Ya diste like");
+      setLikedForumIds((prev) => new Set(prev).add(foroId));
+      setLikingForumIds((prev) => {
+        const next = new Set(prev);
+        next.delete(foroId);
+        return next;
+      });
       return;
     }
 
     alert(error.message);
+    setLikingForumIds((prev) => {
+      const next = new Set(prev);
+      next.delete(foroId);
+      return next;
+    });
     return;
   }
+
+  setLikedForumIds((prev) => new Set(prev).add(foroId));
 
   await supabase
     .from("foros")
@@ -320,6 +349,11 @@ const darLike = async (foro: any) => {
     .eq("id", foro.id);
 
   cargarForos();
+  setLikingForumIds((prev) => {
+    const next = new Set(prev);
+    next.delete(foroId);
+    return next;
+  });
 };
 
 
@@ -501,9 +535,10 @@ const crearForo = async () => {
         <TouchableOpacity
           style={styles.footerItem}
           onPress={() => darLike(item)}
+          disabled={likedForumIds.has(String(item.id)) || likingForumIds.has(String(item.id))}
         >
           <Ionicons
-            name="thumbs-up-outline"
+            name={likedForumIds.has(String(item.id)) ? "thumbs-up" : "thumbs-up-outline"}
             size={22}
             color={palette.textMuted}
           />

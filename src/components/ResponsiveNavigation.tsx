@@ -14,6 +14,7 @@ type Props = { notificationCount?: number; chatCount?: number; back?: boolean };
 const mobileTabs: { label: string; route: Route; icon: keyof typeof Ionicons.glyphMap }[] = [
   { label: "Inicio", route: "/", icon: "home-outline" },
   { label: "Empleo", route: "/empleo", icon: "briefcase-outline" },
+  { label: "Horario", route: "/horario", icon: "calendar-outline" },
   { label: "Chats", route: "/chats", icon: "chatbubble-ellipses-outline" },
   { label: "Foros", route: "/foros", icon: "people-outline" },
   { label: "Perfil", route: "/perfil", icon: "person-outline" },
@@ -114,6 +115,13 @@ export default function ResponsiveNavigation({ notificationCount = 0, chatCount 
     { label: "Cerrar sesión", icon: "log-out-outline", action: () => { setMenu(null); void signOut(); } },
   ];
   const menuItems: { label: string; route?: Route; icon: keyof typeof Ionicons.glyphMap; action?: () => void }[] = menu === "empleo" ? employmentLinks : menu === "comunidad" ? communityLinks : accountItems;
+  function volver() {
+    if (pathname === "/profesores-admin") {
+      router.replace("/perfil");
+      return;
+    }
+    router.back();
+  }
   const breadcrumb = (() => {
     if (pathname === "/") return [{ label: "Inicio" }];
     if (pathname.startsWith("/empleo") || pathname === "/cv-empleo") return [{ label: "Empleo", route: "/empleo" as Route }, { label: pathname === "/empleo" ? "Ofertas" : pathname === "/empleo-mapa" ? "Mapa de empresas" : pathname === "/empleo-alertas" ? "Alertas" : pathname === "/empleo-entrevista" ? "Simulador de entrevista" : "Mi CV" }];
@@ -132,7 +140,7 @@ export default function ResponsiveNavigation({ notificationCount = 0, chatCount 
       <View style={[styles.topBar, desktop && styles.topBarDesktop, { backgroundColor: palette.surface, borderBottomColor: palette.border }]}>
         <View style={[styles.topContent, desktop && styles.topContentDesktop]}>
           <View style={styles.brand}>
-            {back && <TouchableOpacity onPress={() => router.back()} style={styles.backButton} accessibilityRole="button" accessibilityLabel="Regresar"><Ionicons name="arrow-back" size={21} color={palette.text} /></TouchableOpacity>}
+            {back && <TouchableOpacity onPress={volver} style={styles.backButton} accessibilityRole="button" accessibilityLabel="Regresar"><Ionicons name="arrow-back" size={21} color={palette.text} /></TouchableOpacity>}
             <View style={[styles.logo, { backgroundColor: dark ? UniLifeTheme.swatches.hex_2d4634 : UniLifeTheme.swatches.hex_e4eee5 }]}><Ionicons name="school" size={20} color={palette.primary} /></View>
             <Text style={[styles.brandName, { color: palette.text }]}>UniLife</Text>
           </View>

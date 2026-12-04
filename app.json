@@ -3,6 +3,9 @@
     "name": "UniLife",
     "slug": "UniLife",
     "scheme": "unilife",
+    "web": {
+      "output": "single"
+    },
     "experiments": {
       "baseUrl": "/uniLife-aparte"
     },

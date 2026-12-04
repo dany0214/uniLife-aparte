@@ -25,6 +25,7 @@ import { validarContrasena } from "../lib/password";
 import { supabase } from "../lib/supabase";
 import { useUser } from "../lib/user-context";
 import { useThemePreference } from "../lib/theme-preference";
+import { esAdminProfesores } from "../lib/profesores";
 
 export default function PerfilScreen() {
   const { user, profile, loading, signOut, refreshProfile } = useUser();
@@ -48,6 +49,7 @@ export default function PerfilScreen() {
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [changingPassword, setChangingPassword] = useState(false);
   const [alertInfo, setAlertInfo] = useState<{ title: string; message?: string; type: AppAlertType } | null>(null);
+  const [adminProfesores, setAdminProfesores] = useState(false);
 
   function showAlert(title: string, message?: string, type: AppAlertType = "error") {
     setAlertInfo({ title, message, type });
@@ -58,6 +60,18 @@ export default function PerfilScreen() {
       router.replace("/login");
     }
   }, [loading, user]);
+
+  useEffect(() => {
+    let active = true;
+    if (!user) {
+      setAdminProfesores(false);
+      return () => { active = false; };
+    }
+    void esAdminProfesores(user.id)
+      .then((isAdmin) => { if (active) setAdminProfesores(isAdmin); })
+      .catch(() => { if (active) setAdminProfesores(false); });
+    return () => { active = false; };
+  }, [user]);
 
   function openEdit() {
     setNombre(profile?.full_name ?? "");
@@ -366,6 +380,19 @@ export default function PerfilScreen() {
               <Ionicons name="mail-outline" size={18} color={UniLifeTheme.swatches.hex_64748b} />
               <Text style={styles.menuEmailText}>{user.email}</Text>
             </View>
+
+            {adminProfesores && (
+              <TouchableOpacity
+                style={styles.menuItem}
+                onPress={() => {
+                  setMenuVisible(false);
+                  router.push("/profesores-admin");
+                }}
+              >
+                <Ionicons name="school-outline" size={20} color={UniLifeTheme.swatches.hex_334155} />
+                <Text style={styles.menuItemText}>Administrar profesores</Text>
+              </TouchableOpacity>
+            )}
 
             <TouchableOpacity
               style={styles.menuItem}

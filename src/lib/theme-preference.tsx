@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { Appearance, type ColorSchemeName } from "react-native";
+import { Appearance, Platform, type ColorSchemeName } from "react-native";
 
 const STORAGE_KEY = "unilife-theme-preference";
 type ThemePreferenceValue = {
@@ -13,6 +13,14 @@ const ThemePreferenceContext = createContext<ThemePreferenceValue>({
   setScheme: async () => {},
 });
 
+function applyNativeColorScheme(scheme: "light" | "dark") {
+  // React Native Web no implementa Appearance.setColorScheme. La interfaz web
+  // obtiene el tema del contexto, así que esta llamada solo es necesaria en móvil.
+  if (Platform.OS !== "web") {
+    Appearance.setColorScheme(scheme as ColorSchemeName);
+  }
+}
+
 export function ThemePreferenceProvider({ children }: { children: React.ReactNode }) {
   const [scheme, setSchemeState] = useState<"light" | "dark">("light");
 
@@ -22,15 +30,15 @@ export function ThemePreferenceProvider({ children }: { children: React.ReactNod
       const next = saved === "dark" ? "dark" : "light";
       if (active) {
         setSchemeState(next);
-        Appearance.setColorScheme(next as ColorSchemeName);
+        applyNativeColorScheme(next);
       }
-    }).catch(() => Appearance.setColorScheme("light"));
+    }).catch(() => applyNativeColorScheme("light"));
     return () => { active = false; };
   }, []);
 
   const setScheme = useCallback(async (next: "light" | "dark") => {
     setSchemeState(next);
-    Appearance.setColorScheme(next);
+    applyNativeColorScheme(next);
     try {
       await AsyncStorage.setItem(STORAGE_KEY, next);
     } catch {

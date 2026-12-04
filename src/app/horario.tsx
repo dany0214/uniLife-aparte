@@ -2,9 +2,13 @@ import { useColorScheme } from "@/hooks/use-color-scheme";
 import { Ionicons } from "@expo/vector-icons";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
-import { useEffect, useMemo, useState } from "react";
+import * as DocumentPicker from "expo-document-picker";
+import { File as ExpoFile } from "expo-file-system";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useFocusEffect } from "expo-router";
 import {
   ActivityIndicator,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -40,12 +44,28 @@ import {
   type Clase,
 } from "../lib/horario";
 import { useUser } from "../lib/user-context";
+import { cargarProfesoresVerificados, claveProfesor, type Profesor } from "../lib/profesores";
+import { normalizarGrupoHorario } from "../lib/grupo-horario";
 
 const MAX_LADO = 1600;
 const OPCIONES_MINUTOS = [5, 10, 15, 30];
 
-type FormClase = { materia: string; profesor: string; salon: string; dia: number; hora_inicio: string; hora_fin: string };
-const FORM_VACIO: FormClase = { materia: "", profesor: "", salon: "", dia: 1, hora_inicio: "", hora_fin: "" };
+type FormClase = { materia: string; grado: string; grupo: string; tutor: string; profesor: string; salon: string; dia: number; hora_inicio: string; hora_fin: string };
+const FORM_VACIO: FormClase = { materia: "", grado: "", grupo: "", tutor: "", profesor: "", salon: "", dia: 1, hora_inicio: "", hora_fin: "" };
+
+function informacionDeMateria(ficha: Profesor, clase: Clase) {
+  const candidatas = (ficha.materias_info ?? []).filter((materia) => claveProfesor(materia.nombre) === claveProfesor(clase.materia));
+  const seccionClase = normalizarGrupoHorario(clase.grado, clase.grupo);
+  const exacta = candidatas.find((materia) => {
+    const seccionFicha = normalizarGrupoHorario(materia.grado, materia.grupo);
+    return claveProfesor(seccionFicha.grado ?? "") === claveProfesor(seccionClase.grado ?? "")
+      && claveProfesor(seccionFicha.grupo ?? "") === claveProfesor(seccionClase.grupo ?? "");
+  });
+  if (exacta) return exacta;
+  const general = candidatas.find((materia) => !materia.grado && !materia.grupo);
+  if (general) return general;
+  return !clase.grado && !clase.grupo && candidatas.length === 1 ? candidatas[0] : undefined;
+}
 
 export default function HorarioScreen() {
   const { user } = useUser();
@@ -53,6 +73,7 @@ export default function HorarioScreen() {
   const palette = dark ? UniLifeTheme.dark : UniLifeTheme.light;
   const desktop = useWindowDimensions().width >= 1100;
   const [clases, setClases] = useState<Clase[]>([]);
+  const [fichasProfesores, setFichasProfesores] = useState<Profesor[]>([]);
   const [cargando, setCargando] = useState(true);
   const [diaSel, setDiaSel] = useState(diaDeHoy());
 
@@ -71,24 +92,41 @@ export default function HorarioScreen() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [exitoMsg, setExitoMsg] = useState<string | null>(null);
 
+  useFocusEffect(useCallback(() => {
+    if (!user?.id) return;
+    let active = true;
+    void cargarHorario(user.id)
+      .then((rows) => { if (active) setClases(rows); })
+      .catch((e: any) => { if (active) setErrorMsg(`No se pudo cargar tu horario: ${e.message ?? e}`); })
+      .finally(() => { if (active) setCargando(false); });
+    void cargarProfesoresVerificados()
+      .then((rows) => { if (active) setFichasProfesores(rows); })
+      .catch((e) => { if (active) console.warn("[profesores.select] No se pudieron cargar fichas verificadas.", e.message); });
+    return () => { active = false; };
+  }, [user?.id]));
+
   useEffect(() => {
-    if (!user) return;
-    (async () => {
-      try {
-        setClases(await cargarHorario(user.id));
-      } catch (e: any) {
-        setErrorMsg(`No se pudo cargar tu horario: ${e.message ?? e}`);
-      } finally {
-        setCargando(false);
-      }
-      setAjustes(await leerAjustesRecordatorio());
-    })();
-  }, [user]);
+    if (user) void leerAjustesRecordatorio().then(setAjustes);
+  }, [user?.id]);
+
+  function abrirEnlace(url: string) {
+    if (!/^https?:\/\//i.test(url)) return;
+    void Linking.openURL(url).catch(() => setErrorMsg("No se pudo abrir el enlace del profesor."));
+  }
 
   const proxima = useMemo(() => proximaClase(clases), [clases]);
   const delDia = useMemo(() => ordenarClases(clases.filter((c) => c.dia === diaSel)), [clases, diaSel]);
 
   // ---------- Escáner con IA ----------
+
+  function aplicarResultadoEscaneo(res: Awaited<ReturnType<typeof escanearHorario>>, mensajeVacio: string) {
+    if (!res.es_horario || !res.clases.length) {
+      setErrorMsg(res.aviso || mensajeVacio);
+      return;
+    }
+    setBorrador(res.clases);
+    setAvisoIA(res.aviso);
+  }
 
   async function escanear(origen: "camara" | "galeria") {
     setMenuEscaner(false);
@@ -122,15 +160,44 @@ export default function HorarioScreen() {
 
       const res = await escanearHorario(imagen.base64, "image/jpeg");
 
-      if (!res.es_horario || !res.clases.length) {
-        setErrorMsg(res.aviso || "No encontramos un horario en esa imagen. Intenta con una foto más clara y completa.");
+      aplicarResultadoEscaneo(res, "No encontramos un horario en esa imagen. Intenta con una foto más clara y completa.");
+    } catch (e: any) {
+      setErrorMsg(e.message ?? "No se pudo leer el horario.");
+    } finally {
+      setEscaneando(false);
+    }
+  }
+
+  async function escanearPDF() {
+    setMenuEscaner(false);
+    try {
+      const resultado = await DocumentPicker.getDocumentAsync({
+        type: "application/pdf",
+        copyToCacheDirectory: true,
+        base64: Platform.OS === "web",
+      });
+      if (resultado.canceled || !resultado.assets?.length) return;
+
+      const archivo = resultado.assets[0];
+      if (archivo.mimeType !== "application/pdf" && !archivo.name.toLowerCase().endsWith(".pdf")) {
+        setErrorMsg("Elige un archivo PDF.");
+        return;
+      }
+      if (archivo.size && archivo.size > 4 * 1024 * 1024) {
+        setErrorMsg("El PDF debe pesar menos de 4 MB. Guarda una copia más ligera e inténtalo de nuevo.");
         return;
       }
 
-      setBorrador(res.clases);
-      setAvisoIA(res.aviso);
+      setEscaneando(true);
+      const contenido = archivo.base64 ?? await new ExpoFile(archivo.uri).base64();
+      const base64 = contenido.startsWith("data:") ? contenido.slice(contenido.indexOf(",") + 1) : contenido;
+      if (base64.length > 5_800_000) {
+        throw new Error("El PDF es demasiado grande. Elige uno de menos de 4 MB.");
+      }
+      const res = await escanearHorario(base64, "application/pdf");
+      aplicarResultadoEscaneo(res, "No encontramos un horario en ese PDF. Intenta con otro archivo.");
     } catch (e: any) {
-      setErrorMsg(e.message ?? "No se pudo leer el horario.");
+      setErrorMsg(e.message ?? "No se pudo leer el PDF.");
     } finally {
       setEscaneando(false);
     }
@@ -142,7 +209,7 @@ export default function HorarioScreen() {
     const c = index >= 0 && borrador ? borrador[index] : null;
     setForm(
       c
-        ? { materia: c.materia, profesor: c.profesor ?? "", salon: c.salon ?? "", dia: c.dia, hora_inicio: c.hora_inicio, hora_fin: c.hora_fin }
+        ? { materia: c.materia, grado: c.grado ?? "", grupo: c.grupo ?? "", tutor: c.tutor ?? "", profesor: c.profesor ?? "", salon: c.salon ?? "", dia: c.dia, hora_inicio: c.hora_inicio, hora_fin: c.hora_fin }
         : { ...FORM_VACIO, dia: diaSel }
     );
     setFormError("");
@@ -158,6 +225,9 @@ export default function HorarioScreen() {
 
     const clase: Clase = {
       materia: form.materia.trim(),
+      grado: form.grado.trim() || null,
+      grupo: form.grupo.trim() || null,
+      tutor: form.tutor.trim() || null,
       profesor: form.profesor.trim() || null,
       salon: form.salon.trim() || null,
       dia: form.dia,
@@ -176,6 +246,10 @@ export default function HorarioScreen() {
 
   function quitarDelBorrador(index: number) {
     setBorrador((prev) => (prev ? prev.filter((_, i) => i !== index) : prev));
+  }
+
+  function actualizarDatosGrupo(campo: "grado" | "grupo" | "tutor", valor: string) {
+    setBorrador((prev) => prev?.map((clase) => ({ ...clase, [campo]: valor.trim() || null })) ?? null);
   }
 
   async function confirmarBorrador() {
@@ -239,6 +313,16 @@ export default function HorarioScreen() {
             </View>
           </View>
 
+          <View style={[styles.reviewDay, { backgroundColor: palette.surface, borderColor: palette.border, borderWidth: 1, borderRadius: 14, padding: 14 }]}>
+            <Text style={[styles.reviewDayTitle, { color: palette.text }]}>Datos del grupo</Text>
+            <Text style={{ color: palette.textMuted, fontSize: 12, marginBottom: 10 }}>Se aplican a todas las clases de este horario. Revísalos antes de guardar.</Text>
+            <View style={styles.inputRow}>
+              <TextInput style={[styles.input, { flex: 1 }]} placeholder="Grado (ej. 10)" value={borrador[0]?.grado ?? ""} onChangeText={(v) => actualizarDatosGrupo("grado", v)} />
+              <TextInput style={[styles.input, { flex: 1 }]} placeholder="Grupo (ej. D)" value={borrador[0]?.grupo ?? ""} onChangeText={(v) => actualizarDatosGrupo("grupo", v)} />
+            </View>
+            <TextInput style={styles.input} placeholder="Tutor del grupo" value={borrador[0]?.tutor ?? ""} onChangeText={(v) => actualizarDatosGrupo("tutor", v)} />
+          </View>
+
           {DIAS.map((nombre, i) => {
             const items = borrador.map((c, idx) => ({ c, idx })).filter(({ c }) => c.dia === i + 1);
             if (!items.length) return null;
@@ -254,6 +338,7 @@ export default function HorarioScreen() {
                         {c.hora_inicio} – {c.hora_fin}
                         {c.salon ? ` · ${c.salon}` : ""}
                       </Text>
+                      {c.profesor ? <Text style={styles.claseMeta}>{c.profesor}</Text> : null}
                     </View>
                     <TouchableOpacity onPress={() => quitarDelBorrador(idx)} hitSlop={10}>
                       <Ionicons name="trash-outline" size={20} color={UniLifeTheme.swatches.hex_ef3340} />
@@ -305,6 +390,8 @@ export default function HorarioScreen() {
               {proxima.enCurso ? "AHORA" : proxima.esHoy ? "SIGUIENTE CLASE" : proxima.esManana ? "MAÑANA" : DIAS[proxima.clase.dia - 1].toUpperCase()}
             </Text>
             <Text style={styles.nextMateria}>{proxima.clase.materia}</Text>
+            {proxima.clase.grado || proxima.clase.grupo ? <Text style={styles.nextMeta}>{[proxima.clase.grado ? `Grado ${proxima.clase.grado}` : "", proxima.clase.grupo ? `Grupo ${proxima.clase.grupo}` : ""].filter(Boolean).join(" · ")}</Text> : null}
+            {proxima.clase.tutor ? <Text style={styles.nextMeta}>Tutor: {proxima.clase.tutor}</Text> : null}
             <Text style={styles.nextMeta}>
               {proxima.clase.hora_inicio} – {proxima.clase.hora_fin}
               {proxima.clase.salon ? ` · ${proxima.clase.salon}` : ""}
@@ -325,7 +412,7 @@ export default function HorarioScreen() {
             <Text style={[styles.scanText, { color: palette.textMuted }]}>
               {escaneando
                 ? "La IA está identificando materias, días y horas."
-                : "Toma una foto de tu horario impreso o sube una captura del portal."}
+                : "Toma una foto, sube una captura o elige el PDF de tu horario."}
             </Text>
           </View>
           {!escaneando && <Ionicons name="chevron-forward" size={20} color={UniLifeTheme.swatches.hex_324f40} />}
@@ -354,7 +441,12 @@ export default function HorarioScreen() {
                 <Text style={styles.emptyDayText}>Sin clases el {DIAS[diaSel - 1].toLowerCase()}</Text>
               </View>
             ) : (
-              <View style={[styles.classGrid, desktop && styles.classGridWide]}>{delDia.map((c) => (
+              <View style={[styles.classGrid, desktop && styles.classGridWide]}>{delDia.map((c) => {
+                const ficha = c.profesor
+                  ? fichasProfesores.find((profesor) => claveProfesor(profesor.nombre) === claveProfesor(c.profesor!))
+                  : undefined;
+                const infoMateria = ficha ? informacionDeMateria(ficha, c) : undefined;
+                return (
                 <View key={c.id ?? `${c.dia}-${c.hora_inicio}`} style={[styles.claseCard, desktop && styles.claseCardWide, { backgroundColor: palette.surface, borderColor: palette.border }]}>
                   <View style={styles.claseHoras}>
                     <Text style={[styles.claseHora, { color: palette.text }]}>{c.hora_inicio}</Text>
@@ -363,6 +455,8 @@ export default function HorarioScreen() {
                   <View style={[styles.colorBar, { backgroundColor: c.color ?? UniLifeTheme.swatches.hex_324f40 }]} />
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.claseMateria, { color: palette.text }]}>{c.materia}</Text>
+                    {c.grado || c.grupo ? <Text style={styles.claseMeta}>{[c.grado ? `Grado ${c.grado}` : "", c.grupo ? `Grupo ${c.grupo}` : ""].filter(Boolean).join(" · ")}</Text> : null}
+                    {c.tutor ? <Text style={styles.claseMeta}>Tutor: {c.tutor}</Text> : null}
                     {c.salon ? (
                       <Text style={styles.claseMeta}>
                         <Ionicons name="location-outline" size={12} /> {c.salon}
@@ -373,9 +467,29 @@ export default function HorarioScreen() {
                         <Ionicons name="person-outline" size={12} /> {c.profesor}
                       </Text>
                     ) : null}
+                    {ficha && (
+                      <View style={{ marginTop: 10, padding: 10, borderRadius: 10, backgroundColor: palette.background, borderWidth: 1, borderColor: palette.border, gap: 5 }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                          <Ionicons name="checkmark-circle" size={14} color={UniLifeTheme.brand.primary} />
+                          <Text style={{ color: palette.text, fontWeight: "800", fontSize: 12 }}>Ficha de profesor</Text>
+                        </View>
+                        {!!ficha.carrera && <Text style={styles.claseMeta}>{ficha.carrera}</Text>}
+                        {!!infoMateria?.codigo && <Text style={styles.claseMeta}>Código: {infoMateria.codigo}</Text>}
+                        {!!infoMateria?.classroom_url && <TouchableOpacity onPress={() => abrirEnlace(infoMateria.classroom_url)}><Text style={[styles.claseMeta, { color: UniLifeTheme.brand.primary }]}>Abrir Classroom de {infoMateria.nombre}</Text></TouchableOpacity>}
+                        {!!ficha.horario_asesoria && <Text style={styles.claseMeta}>Asesorías: {ficha.horario_asesoria}</Text>}
+                        {!!ficha.lugar_asesoria && <Text style={styles.claseMeta}>Lugar: {ficha.lugar_asesoria}</Text>}
+                        {!!ficha.correo_institucional && (
+                          <TouchableOpacity onPress={() => void Linking.openURL(`mailto:${ficha.correo_institucional}`).catch(() => setErrorMsg("No se pudo abrir el correo."))}>
+                            <Text style={[styles.claseMeta, { color: UniLifeTheme.brand.primary }]}>Correo: {ficha.correo_institucional}</Text>
+                          </TouchableOpacity>
+                        )}
+                        {!!ficha.contacto_url && <TouchableOpacity onPress={() => abrirEnlace(ficha.contacto_url!)}><Text style={[styles.claseMeta, { color: UniLifeTheme.brand.primary }]}>Abrir enlace institucional</Text></TouchableOpacity>}
+                        {ficha.materiales.map((url) => <TouchableOpacity key={url} onPress={() => abrirEnlace(url)}><Text style={[styles.claseMeta, { color: UniLifeTheme.brand.primary }]}>{url}</Text></TouchableOpacity>)}
+                      </View>
+                    )}
                   </View>
                 </View>
-              ))}</View>
+              );})}</View>
             )}
 
             <TouchableOpacity style={styles.addButton} onPress={() => setBorrador(clases.map((c) => ({ ...c })))}>
@@ -439,6 +553,7 @@ export default function HorarioScreen() {
                 <SheetOption icon="camera" label="Tomar foto" color={UniLifeTheme.swatches.hex_244a38} onPress={() => escanear("camara")} />
               )}
               <SheetOption icon="images" label="Galería o captura" color={UniLifeTheme.swatches.hex_324f40} onPress={() => escanear("galeria")} />
+              <SheetOption icon="document-text" label="Elegir PDF" color={UniLifeTheme.swatches.hex_324f40} onPress={() => escanearPDF()} />
             </View>
             <Text style={styles.sheetHint}>Procura que se vean completos los días y las horas.</Text>
           </Pressable>
@@ -463,6 +578,16 @@ export default function HorarioScreen() {
               value={form.materia}
               onChangeText={(v) => setForm((f) => ({ ...f, materia: v }))}
             />
+            <TextInput
+              style={styles.input}
+              placeholder='Grupo (ej. 10"D")'
+              value={form.grupo}
+              onChangeText={(v) => setForm((f) => ({ ...f, grupo: v }))}
+            />
+            <View style={styles.inputRow}>
+              <TextInput style={[styles.input, { flex: 1 }]} placeholder="Grado (ej. 10)" value={form.grado} onChangeText={(v) => setForm((f) => ({ ...f, grado: v }))} />
+              <TextInput style={[styles.input, { flex: 1.4 }]} placeholder="Tutor del grupo" value={form.tutor} onChangeText={(v) => setForm((f) => ({ ...f, tutor: v }))} />
+            </View>
             <View style={styles.inputRow}>
               <TextInput
                 style={[styles.input, { flex: 1 }]}
@@ -671,8 +796,8 @@ const styles = StyleSheet.create({
   },
   sheetHandle: { alignSelf: "center", width: 40, height: 4, borderRadius: 2, backgroundColor: UniLifeTheme.swatches.hex_d1d5db, marginBottom: 12 },
   sheetTitle: { fontSize: 18, fontWeight: "bold", color: UniLifeTheme.swatches.hex_244a38, marginBottom: 16 },
-  sheetOptions: { flexDirection: "row", justifyContent: "space-around" },
-  sheetOption: { alignItems: "center", gap: 8 },
+  sheetOptions: { flexDirection: "row", justifyContent: "center", flexWrap: "wrap", gap: 8 },
+  sheetOption: { width: 100, alignItems: "center", gap: 8 },
   sheetOptionIcon: { width: 60, height: 60, borderRadius: 30, justifyContent: "center", alignItems: "center" },
   sheetOptionLabel: { color: UniLifeTheme.swatches.hex_1f2937, fontWeight: "600" },
   sheetHint: { textAlign: "center", color: UniLifeTheme.swatches.hex_6b7280, fontSize: 12, marginTop: 18 },

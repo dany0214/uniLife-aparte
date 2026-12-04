@@ -1,5 +1,6 @@
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { Ionicons } from "@expo/vector-icons";
+import { useFonts } from "expo-font";
 import { Tabs, usePathname, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Platform, StyleSheet, View,  useWindowDimensions } from "react-native";
@@ -15,7 +16,7 @@ import { UserProvider, useUser } from "../lib/user-context";
 
 // Rutas que se navegan "hacia adentro" (no son raíz de un tab) y por lo
 // tanto muestran flecha de regreso en el encabezado global en vez del logo.
-const BACK_ROUTES = new Set(["usuario/[id]", "nuevo-chat", "horario", "cv-empleo", "empleo-entrevista", "empleo-mapa", "empleo-alertas"]);
+const BACK_ROUTES = new Set(["usuario/[id]", "nuevo-chat", "horario", "cv-empleo", "empleo-entrevista", "empleo-mapa", "empleo-alertas", "profesores-admin"]);
 // La portada pública no usa el encabezado de la aplicación. Las pantallas de
 // conversación y grupo conservan su encabezado propio debajo del encabezado global.
 const OWN_HEADER_ROUTES = new Set(["landing"]);
@@ -244,6 +245,8 @@ function AppTabs() {
         }}
       />
 
+      <Tabs.Screen name="profesores-admin" options={{ href: null }} />
+
       <Tabs.Screen
         name="nuevo-chat"
         options={{
@@ -317,6 +320,20 @@ function AppTabs() {
 }
 
 export default function TabLayout() {
+  // Netlify Drop omite recursos bajo rutas con "node_modules". Empacamos
+  // Ionicons como un recurso local para que la fuente sí esté disponible web.
+  const [iconsLoaded, iconsError] = useFonts({
+    ionicons: require("../../assets/fonts/Ionicons.ttf"),
+  });
+
+  if (!iconsLoaded && !iconsError) {
+    return (
+      <View style={styles.loaderContainer}>
+        <ActivityIndicator size="large" color={UniLifeTheme.brand.primary} />
+      </View>
+    );
+  }
+
   return (
     <ThemePreferenceProvider>
       <UserProvider>

@@ -63,6 +63,8 @@ export default function Inicio() {
   const [razones, setRazones] = useState<Record<string, string>>({});
   const [feedPosts, setFeedPosts] = useState<FeedPost[]>([]);
   const [feedLoading, setFeedLoading] = useState(true);
+  const [likedPostIds, setLikedPostIds] = useState<Set<string>>(new Set());
+  const [likingPostIds, setLikingPostIds] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     if (!loading && !user) {
@@ -133,11 +135,16 @@ export default function Inicio() {
         return;
       }
       const authorIds = Array.from(new Set(data.map((post: any) => post.user_id).filter(Boolean)));
-      const { data: profiles } = authorIds.length
-        ? await supabase.from("profiles").select("id,avatar_url,full_name").in("id", authorIds)
-        : { data: [] };
+      const postIds = data.map((post: any) => post.id);
+      const [profilesResult, likesResult] = await Promise.all([
+        authorIds.length
+          ? supabase.from("profiles").select("id,avatar_url,full_name").in("id", authorIds)
+          : Promise.resolve({ data: [] as any[] }),
+        supabase.from("likes_foros").select("foro_id").eq("user_id", user.id).in("foro_id", postIds),
+      ]);
       if (!active) return;
-      const profileById = Object.fromEntries((profiles ?? []).map((item: any) => [item.id, item]));
+      const profileById = Object.fromEntries((profilesResult.data ?? []).map((item: any) => [item.id, item]));
+      setLikedPostIds(new Set((likesResult.data ?? []).map((like: any) => String(like.foro_id))));
       setFeedPosts(data.map((post: any) => {
         const profileName = profileById[post.user_id]?.full_name?.trim();
         const storedName = String(post.autor ?? "").trim();
@@ -153,9 +160,28 @@ export default function Inicio() {
   }, [user]);
 
   async function darLike(post: FeedPost) {
-    const nextLikes = (post.likes ?? 0) + 1;
-    const { error } = await supabase.from("foros").update({ likes: nextLikes }).eq("id", post.id);
-    if (!error) setFeedPosts((prev) => prev.map((item) => item.id === post.id ? { ...item, likes: nextLikes } : item));
+    if (!user) return;
+    const postId = String(post.id);
+    if (likedPostIds.has(postId) || likingPostIds.has(postId)) return;
+
+    setLikingPostIds((prev) => new Set(prev).add(postId));
+    const { error } = await supabase.from("likes_foros").insert({ foro_id: post.id, user_id: user.id });
+    if (!error) {
+      setLikedPostIds((prev) => new Set(prev).add(postId));
+      const nextLikes = (post.likes ?? 0) + 1;
+      const { error: countError } = await supabase.from("foros").update({ likes: nextLikes }).eq("id", post.id);
+      if (!countError) {
+        setFeedPosts((prev) => prev.map((item) => item.id === post.id ? { ...item, likes: nextLikes } : item));
+      }
+    } else if (error.code === "23505") {
+      // La restricción única también protege ante dos clics simultáneos.
+      setLikedPostIds((prev) => new Set(prev).add(postId));
+    }
+    setLikingPostIds((prev) => {
+      const next = new Set(prev);
+      next.delete(postId);
+      return next;
+    });
   }
 
   async function compartir(post: FeedPost) {
@@ -285,7 +311,7 @@ export default function Inicio() {
           <Text style={[styles.feedText, { color: palette.textMuted }]} numberOfLines={4}>{post.descripcion}</Text>
           <View style={[styles.feedStats, { borderBottomColor: palette.border }]}><Text style={[styles.feedStat, { color: palette.textMuted }]}>{post.likes ?? 0} Me gusta</Text><Text style={[styles.feedStat, { color: palette.textMuted }]}>{post.respuestas ?? 0} comentarios</Text></View>
           <View style={styles.feedActions}>
-            <TouchableOpacity style={styles.feedAction} onPress={() => darLike(post)} accessibilityRole="button" accessibilityLabel={`Me gusta la publicación de ${post.autorNombre || "Estudiante"}`}><Ionicons name="heart-outline" size={22} color={UniLifeTheme.brand.secondary} /><Text style={[styles.feedActionText, { color: palette.textMuted }]}>Me gusta</Text></TouchableOpacity>
+            <TouchableOpacity style={styles.feedAction} onPress={() => darLike(post)} disabled={likedPostIds.has(String(post.id)) || likingPostIds.has(String(post.id))} accessibilityRole="button" accessibilityLabel={`Me gusta la publicación de ${post.autorNombre || "Estudiante"}`}><Ionicons name={likedPostIds.has(String(post.id)) ? "heart" : "heart-outline"} size={22} color={UniLifeTheme.brand.secondary} /><Text style={[styles.feedActionText, { color: palette.textMuted }]}>{likedPostIds.has(String(post.id)) ? "Te gusta" : "Me gusta"}</Text></TouchableOpacity>
             <TouchableOpacity style={styles.feedAction} onPress={() => router.push("/foros")}><Ionicons name="chatbubble-outline" size={22} color={palette.textMuted} /><Text style={[styles.feedActionText, { color: palette.textMuted }]}>Comentar</Text></TouchableOpacity>
             <TouchableOpacity style={styles.feedAction} onPress={() => compartir(post)}><Ionicons name="share-social-outline" size={22} color={palette.textMuted} /><Text style={[styles.feedActionText, { color: palette.textMuted }]}>Compartir</Text></TouchableOpacity>
           </View>
